@@ -31,6 +31,7 @@
     "@trpc/client": "11.7.2",
     "@trpc/react-query": "11.7.2",
     "@trpc/server": "11.7.2",
+    "@zxing/library": "^0.23.0",
     "axios": "^1.13.2",
     "babel-preset-expo": "~54.0.10",
     "clsx": "^2.1.1",

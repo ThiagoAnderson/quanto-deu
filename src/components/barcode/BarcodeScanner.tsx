@@ -223,11 +223,11 @@ export function BarcodeScanner({
         ) : state === "granted" ? (
           <View style={StyleSheet.absoluteFillObject}>
             <CameraView
-              style={StyleSheet.absoluteFillObject}
+          style={StyleSheet.absoluteFillObject}
               facing="back"
               barcodeScannerSettings={{
-                barcodeTypes: scannerTypes,
-              }}
+              barcodeTypes: scannerTypes,
+            }}
               enableTorch={torchEnabled}
               onBarcodeScanned={handleScanned}
               onMountError={() => setMountError(true)}
