@@ -1,0 +1,16 @@
+# Blueprint do Render: cria o serviço automaticamente a partir do repositório.
+services:
+  - type: web
+    name: quanto-deu
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: EXPO_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
