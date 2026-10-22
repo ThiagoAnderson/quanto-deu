@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -11,6 +11,7 @@ import { PurchaseItemRow } from "../components/purchase/PurchaseItemRow";
 import { PurchaseSummary } from "../components/purchase/PurchaseSummary";
 import { BarcodeScanner } from "../components/barcode/BarcodeScanner";
 import { Alert } from "react-native";
+import { formatCnpj, parseNfceQr, type NfceInfo } from "../lib/nfce";
 import { makeEmptyItem, parseLocaleNumber, itemSubtotal, type PurchaseItemDraft, type PurchaseItemErrors } from "../components/purchase/types";
 
 type FormErrors = {
@@ -73,15 +74,37 @@ export function NewPurchaseScreen({ purchaseId }: { purchaseId?: number } = {}) 
   const [calendarMonth, setCalendarMonth] = useState(() => parseDateBR(date) ?? new Date());
   const [qrScannerVisible, setQrScannerVisible] = useState(false);
 
-const handleQrScanned = useCallback((content: string) => {
-  setQrScannerVisible(false);
+  const [scannedNote, setScannedNote] = useState<NfceInfo | null>(null);
 
-  Alert.alert(
-    "QR Code capturado!",
-    content,
-    [{ text: "OK" }],
-  );
-}, []);
+  const handleQrScanned = useCallback((content: string) => {
+    setQrScannerVisible(false);
+
+    const parsed = parseNfceQr(content);
+    if (!parsed.ok) {
+      Alert.alert("Não foi possível ler a nota", parsed.message, [{ text: "OK" }]);
+      return;
+    }
+
+    const { info } = parsed;
+    setScannedNote(info);
+
+    const month = String(info.month).padStart(2, "0");
+    const buttons = [
+      ...(info.url
+        ? [{ text: "Abrir nota no navegador", onPress: () => void Linking.openURL(info.url as string) }]
+        : []),
+      { text: "OK" },
+    ];
+    Alert.alert(
+      "Nota fiscal identificada",
+      `${info.modelLabel} nº ${info.number} · série ${info.series}\n` +
+        `${info.uf} · emitida em ${month}/${info.year}\n` +
+        `Emitente (CNPJ): ${formatCnpj(info.cnpj)}\n\n` +
+        "Os itens ainda precisam ser conferidos e lançados manualmente.",
+      buttons,
+    );
+  }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -262,6 +285,11 @@ const handleQrScanned = useCallback((content: string) => {
     </Text>
   </Pressable>
 )}
+          {scannedNote ? (
+            <Text style={styles.scannedNote}>
+              {`${scannedNote.modelLabel} nº ${scannedNote.number} · ${scannedNote.uf} · ${String(scannedNote.month).padStart(2, "0")}/${scannedNote.year} · CNPJ ${formatCnpj(scannedNote.cnpj)}`}
+            </Text>
+          ) : null}
           <Text style={[styles.label, { marginTop: 15 }]}>Data da compra</Text>
           <Pressable
             onPress={() => {
@@ -436,6 +464,7 @@ const styles = StyleSheet.create({
   gap: 9,
   marginTop: 14,
 },
+scannedNote: { color: colors.muted, fontSize: 11, marginTop: 8, textAlign: "center" },
 qrButtonText: {
   color: colors.bg,
   fontSize: 13,

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   Platform,
   Pressable,
@@ -12,10 +13,12 @@ import {
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
   CameraView,
+  scanFromURLAsync,
   useCameraPermissions,
   type BarcodeScanningResult,
 } from "expo-camera";
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
 import { colors } from "../../theme/colors";
 import {
   isValidBarcode,
@@ -24,6 +27,7 @@ import {
 } from "../../lib/barcode";
 import { ScanOverlay } from "./ScanOverlay";
 import { BarcodeInput } from "./BarcodeInput";
+import { QrCodeInput } from "./QrCodeInput";
 
 type ScannerState =
   | "checking"
@@ -115,6 +119,31 @@ export function BarcodeScanner({
     [mode, onScanned],
   );
 
+  /** Lê o QR a partir de uma foto/print da galeria (útil com QR amassado ou pequeno). */
+  const scanFromGallery = useCallback(async () => {
+    try {
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 1,
+      });
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+      const found = await scanFromURLAsync(picked.assets[0].uri, ["qr"]);
+      const data = found.find((item) => item.data?.trim())?.data;
+
+      if (!data) {
+        Alert.alert(
+          "QR Code não encontrado",
+          "Não foi possível ler um QR Code nessa imagem. Tente uma foto mais nítida e próxima, ou digite a chave da nota.",
+        );
+        return;
+      }
+      handleScanned({ ...found[0], data });
+    } catch {
+      Alert.alert("Erro ao ler a imagem", "Tente outra imagem ou digite a chave da nota.");
+    }
+  }, [handleScanned]);
+
   const close = () => {
     setManualFallback(false);
     setTorchEnabled(false);
@@ -153,13 +182,23 @@ export function BarcodeScanner({
 
         {manualFallback || state === "unavailable" ? (
           <View style={styles.fallbackWrap}>
-            <BarcodeInput
-              autoFocus
-              onSubmit={(code) => {
-                scanLockedRef.current = true;
-                onScanned(code);
-              }}
-            />
+            {mode === "qr" ? (
+              <QrCodeInput
+                autoFocus
+                onSubmit={(content) => {
+                  scanLockedRef.current = true;
+                  onScanned(content);
+                }}
+              />
+            ) : (
+              <BarcodeInput
+                autoFocus
+                onSubmit={(code) => {
+                  scanLockedRef.current = true;
+                  onScanned(code);
+                }}
+              />
+            )}
 
             {state !== "unavailable" && Platform.OS !== "web" ? (
               <Pressable
@@ -197,7 +236,7 @@ export function BarcodeScanner({
             <ScanOverlay
               hint={
                 mode === "qr"
-                  ? "Centralize o QR Code da nota dentro da moldura"
+                  ? "Centralize o QR Code da nota. Se não ler, afaste um pouco o celular, ligue a lanterna ou use a galeria"
                   : "Centralize o código dentro da moldura"
               }
             />
@@ -224,6 +263,22 @@ export function BarcodeScanner({
                 </Text>
               </Pressable>
 
+              {mode === "qr" && Platform.OS !== "web" ? (
+                <Pressable
+                  onPress={scanFromGallery}
+                  style={styles.cameraActionButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ler QR de uma imagem da galeria"
+                >
+                  <MaterialCommunityIcons
+                    name="image-outline"
+                    size={16}
+                    color={colors.text}
+                  />
+                  <Text style={styles.cameraActionText}>Galeria</Text>
+                </Pressable>
+              ) : null}
+
               <Pressable
                 onPress={() => setManualFallback(true)}
                 style={styles.cameraActionButton}
@@ -234,7 +289,7 @@ export function BarcodeScanner({
                   color={colors.text}
                 />
                 <Text style={styles.cameraActionText}>
-                  Digitar código
+                  {mode === "qr" ? "Digitar chave" : "Digitar código"}
                 </Text>
               </Pressable>
             </View>
