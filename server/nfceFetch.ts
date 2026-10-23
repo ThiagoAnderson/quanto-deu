@@ -98,7 +98,7 @@ export function describeNetworkError(error: unknown): { code: string; hint: stri
   return { code, hint: "falha de conexão com o portal" };
 }
 
-export async function fetchNfceHtml(
+async function fetchNfceHtmlOnce(
   rawUrl: string,
 ): Promise<{ ok: true; html: string; finalUrl: string } | NfceFetchFailure> {
   if (!isAllowedNfceUrl(rawUrl)) {
@@ -180,6 +180,47 @@ export async function fetchNfceHtml(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Alguns portais têm o certificado emitido para o domínio novo, enquanto o QR
+ * impresso na nota ainda aponta para o domínio antigo. Quando o certificado não
+ * confere com o nome do QR, tentamos o endereço equivalente (a verificação de
+ * certificado continua LIGADA nas duas tentativas).
+ */
+const HOST_ALIASES: Record<string, string[]> = {
+  "nfce.set.rn.gov.br": ["nfce.sefaz.rn.gov.br"],
+  "www.set.rn.gov.br": ["www.sefaz.rn.gov.br"],
+};
+
+export function aliasUrls(rawUrl: string): string[] {
+  try {
+    const url = new URL(rawUrl);
+    return (HOST_ALIASES[url.hostname.toLowerCase()] ?? []).map((host) => {
+      const next = new URL(url.toString());
+      next.hostname = host;
+      next.protocol = "https:";
+      next.port = "";
+      return next.toString();
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchNfceHtml(
+  rawUrl: string,
+): Promise<{ ok: true; html: string; finalUrl: string } | NfceFetchFailure> {
+  const first = await fetchNfceHtmlOnce(rawUrl);
+  if (first.ok || first.reason !== "fetch_failed") return first;
+  const retriable = /ERR_TLS_CERT_ALTNAME_INVALID|ENOTFOUND|EAI_AGAIN/.test(first.message);
+  if (!retriable) return first;
+  for (const alt of aliasUrls(rawUrl)) {
+    const result = await fetchNfceHtmlOnce(alt);
+    if (result.ok) return result;
+    console.warn("[nfce] endereço alternativo também falhou", { host: new URL(alt).hostname });
+  }
+  return first;
 }
 
 /** Busca a página e já extrai os itens. */

@@ -146,3 +146,24 @@ describe("falhas de rede", () => {
     }
   });
 });
+
+describe("endereço alternativo do RN", () => {
+  it("se o certificado não confere com nfce.set.rn.gov.br, tenta nfce.sefaz.rn.gov.br", async () => {
+    const certError = Object.assign(new TypeError("fetch failed"), {
+      cause: { code: "ERR_TLS_CERT_ALTNAME_INVALID", host: "nfce.set.rn.gov.br", cert: { subjectaltname: "DNS:*.sefaz.rn.gov.br" } },
+    });
+    const calls = stubFetch([certError, new Response(NOTE_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })]);
+    const result = await fetchNfceHtml("http://nfce.set.rn.gov.br/consultarNFCe.aspx?p=abc|2|1|1|HASH");
+    expect(result.ok).toBe(true);
+    expect(calls[0].url).toContain("nfce.set.rn.gov.br");
+    expect(calls[1].url).toBe("https://nfce.sefaz.rn.gov.br/consultarNFCe.aspx?p=abc|2|1|1|HASH");
+  });
+
+  it("não tenta alternativa para hosts sem alias", async () => {
+    const certError = Object.assign(new TypeError("fetch failed"), { cause: { code: "ERR_TLS_CERT_ALTNAME_INVALID" } });
+    const calls = stubFetch([certError]);
+    const result = await fetchNfceHtml("https://nfce.sefaz.ce.gov.br/p?x=1");
+    expect(result.ok).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+});
