@@ -47,6 +47,48 @@ function collectCookies(response: Response, jar: Map<string, string>) {
   }
 }
 
+const CERT_CODES = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_HAS_EXPIRED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+const CONNECTION_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_HEADERS_TIMEOUT",
+]);
+
+/**
+ * Traduz uma falha de rede do `fetch` em um código e uma pista legível.
+ * O `fetch` do Node esconde o motivo real em `error.cause.code`; sem isso toda
+ * falha vira "não foi possível acessar", e fica impossível saber se é bloqueio
+ * por região/IP, certificado do portal ou DNS. Nunca inclui a URL (ela contém
+ * a chave da nota).
+ */
+export function describeNetworkError(error: unknown): { code: string; hint: string } {
+  const err = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+  const code = err?.cause?.code ?? err?.code ?? "DESCONHECIDO";
+  if (CERT_CODES.has(code)) {
+    return { code, hint: "o servidor não reconheceu o certificado de segurança do portal" };
+  }
+  if (CONNECTION_CODES.has(code)) {
+    return { code, hint: "o portal não aceitou a conexão do servidor (pode ser bloqueio por região ou por tipo de servidor)" };
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return { code, hint: "o endereço do portal não foi encontrado (DNS)" };
+  }
+  return { code, hint: "falha de conexão com o portal" };
+}
+
 export async function fetchNfceHtml(
   rawUrl: string,
 ): Promise<{ ok: true; html: string; finalUrl: string } | NfceFetchFailure> {
@@ -111,7 +153,21 @@ export async function fetchNfceHtml(
     if ((error as { name?: string }).name === "AbortError") {
       return { ok: false, reason: "timeout", message: "A SEFAZ demorou demais para responder. Tente novamente." };
     }
-    return { ok: false, reason: "fetch_failed", message: "Não foi possível acessar a página da SEFAZ agora." };
+    const { code, hint } = describeNetworkError(error);
+    const host = (() => {
+      try {
+        return new URL(current).hostname;
+      } catch {
+        return undefined;
+      }
+    })();
+    console.warn("[nfce] falha de rede ao acessar a SEFAZ", { host, code, message: (error as Error)?.message });
+    return {
+      ok: false,
+      reason: "fetch_failed",
+      message: `Não foi possível acessar a página da SEFAZ agora: ${hint}. (código: ${code})`,
+      debug: { host },
+    };
   } finally {
     clearTimeout(timer);
   }

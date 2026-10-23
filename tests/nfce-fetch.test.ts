@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { fetchNfceHtml, importNfceFromUrl } from "../server/nfceFetch";
+import { describeNetworkError, fetchNfceHtml, importNfceFromUrl } from "../server/nfceFetch";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -103,5 +103,27 @@ describe("importNfceFromUrl", () => {
   it("página sem itens devolve no_items (e não dados inventados)", async () => {
     stubFetch([ok("<html><body>Informe o captcha</body></html>")]);
     expect(await importNfceFromUrl("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "no_items" });
+  });
+});
+
+describe("falhas de rede", () => {
+  const withCause = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: { code, message: code } });
+
+  it("describeNetworkError lê o código escondido em error.cause", () => {
+    expect(describeNetworkError(withCause("UNABLE_TO_VERIFY_LEAF_SIGNATURE"))).toMatchObject({ code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" });
+    expect(describeNetworkError(withCause("UNABLE_TO_VERIFY_LEAF_SIGNATURE")).hint).toContain("certificado");
+    expect(describeNetworkError(withCause("ECONNRESET")).hint).toContain("não aceitou a conexão");
+    expect(describeNetworkError(withCause("ENOTFOUND")).hint).toContain("DNS");
+    expect(describeNetworkError(new Error("x"))).toMatchObject({ code: "DESCONHECIDO" });
+  });
+
+  it("a mensagem para o usuário traz o motivo e o código, sem expor a URL", async () => {
+    stubFetch([withCause("ECONNRESET")]);
+    const result = await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p?chave=SEGREDO123");
+    expect(result).toMatchObject({ ok: false, reason: "fetch_failed" });
+    if (!result.ok) {
+      expect(result.message).toContain("ECONNRESET");
+      expect(result.message).not.toContain("SEGREDO123");
+    }
   });
 });
