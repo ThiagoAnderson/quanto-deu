@@ -77,6 +77,15 @@ const CONNECTION_CODES = new Set([
 export function describeNetworkError(error: unknown): { code: string; hint: string } {
   const err = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
   const code = err?.cause?.code ?? err?.code ?? "DESCONHECIDO";
+  if (code === "ERR_TLS_CERT_ALTNAME_INVALID") {
+    // Node informa o nome pedido e os nomes que o certificado cobre. São dados
+    // públicos (não contêm a URL completa nem a chave da nota).
+    const cause = (err?.cause ?? {}) as { host?: string; cert?: { subjectaltname?: string; subject?: { CN?: string } } };
+    const asked = cause.host ? ` pedido: ${cause.host}` : "";
+    const names = (cause.cert?.subjectaltname ?? cause.cert?.subject?.CN ?? "").replace(/DNS:/g, "").slice(0, 160);
+    const covers = names ? `; o certificado vale para: ${names}` : "";
+    return { code, hint: `o certificado do portal é de outro nome de site (${asked.trim() || "nome não informado"}${covers})` };
+  }
   if (CERT_CODES.has(code)) {
     return { code, hint: "o servidor não reconheceu o certificado de segurança do portal" };
   }

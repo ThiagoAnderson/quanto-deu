@@ -117,6 +117,25 @@ describe("falhas de rede", () => {
     expect(describeNetworkError(new Error("x"))).toMatchObject({ code: "DESCONHECIDO" });
   });
 
+  it("para certificado com nome errado, informa o nome pedido e os nomes do certificado", () => {
+    const error = Object.assign(new TypeError("fetch failed"), {
+      cause: {
+        code: "ERR_TLS_CERT_ALTNAME_INVALID",
+        host: "nfce.set.rn.gov.br",
+        cert: { subjectaltname: "DNS:www.set.rn.gov.br, DNS:set.rn.gov.br" },
+      },
+    });
+    const { code, hint } = describeNetworkError(error);
+    expect(code).toBe("ERR_TLS_CERT_ALTNAME_INVALID");
+    expect(hint).toContain("nfce.set.rn.gov.br");
+    expect(hint).toContain("www.set.rn.gov.br, set.rn.gov.br");
+  });
+
+  it("não quebra se o erro de certificado vier sem detalhes", () => {
+    const error = Object.assign(new TypeError("fetch failed"), { cause: { code: "ERR_TLS_CERT_ALTNAME_INVALID" } });
+    expect(describeNetworkError(error).hint).toContain("nome não informado");
+  });
+
   it("a mensagem para o usuário traz o motivo e o código, sem expor a URL", async () => {
     stubFetch([withCause("ECONNRESET")]);
     const result = await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p?chave=SEGREDO123");
