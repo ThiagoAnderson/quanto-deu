@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ActionSheetIOS, Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActionSheetIOS, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as ImagePicker from "expo-image-picker";
 import { colors } from "../../theme/colors";
 import { ProductImage } from "./ProductImage";
+import { Alert } from "../../lib/alert";
 
 type Props = {
   uri?: string | null;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import Svg, { Circle, G, Line, Path, Polyline, Text as SvgText } from "react-native-svg";
 import { useFocusEffect } from "@react-navigation/native";
@@ -11,6 +11,7 @@ import { formatCurrency } from "../components/purchase/types";
 import { ProductImage } from "../components/product/ProductImage";
 import { getAveragePrice, getHighestPrice, getLastPrice, getLowestPrice, getPriceVariation } from "@/lib/prices";
 import { getDataRepository, type ProductRecord, type StoreRecord } from "../data/repository";
+import { Alert } from "../lib/alert";
 
 type Props = { productId: number };
 

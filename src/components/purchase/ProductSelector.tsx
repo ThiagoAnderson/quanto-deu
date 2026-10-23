@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import type { Ref } from "react";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { colors } from "../../theme/colors";
 import type { ProductRecord } from "../../data/repository";
@@ -10,6 +11,8 @@ type Props = {
   onSelectExisting: (product: ProductRecord) => void;
   products: ProductRecord[];
   error?: string;
+  /** Permite à linha da compra focar o campo (ex.: produto não encontrado após o scan). */
+  inputRef?: Ref<TextInput>;
 };
 
 /**
@@ -17,7 +20,7 @@ type Props = {
  * enquanto o usuário digita; se o nome não bater com nenhum, o item vira um
  * produto novo automaticamente ao salvar (ver `resolveProductId` na tela).
  */
-export function ProductSelector({ value, onChangeText, onSelectExisting, products, error }: Props) {
+export function ProductSelector({ value, onChangeText, onSelectExisting, products, error, inputRef }: Props) {
   const [focused, setFocused] = useState(false);
   const query = value.trim().toLocaleLowerCase("pt-BR");
   const suggestions = query.length > 0 ? products.filter((product) => product.name.toLocaleLowerCase("pt-BR").includes(query)).slice(0, 5) : [];
@@ -28,6 +31,7 @@ export function ProductSelector({ value, onChangeText, onSelectExisting, product
       <View style={[styles.inputRow, error ? styles.inputRowError : null]}>
         <MaterialCommunityIcons name="basket-outline" size={17} color={error ? colors.red : colors.muted} />
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText}
           onFocus={() => setFocused(true)}

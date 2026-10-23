@@ -1,15 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
   CameraView,
@@ -28,6 +19,7 @@ import {
 import { ScanOverlay } from "./ScanOverlay";
 import { BarcodeInput } from "./BarcodeInput";
 import { QrCodeInput } from "./QrCodeInput";
+import { Alert } from "../../lib/alert";
 
 type ScannerState =
   | "checking"

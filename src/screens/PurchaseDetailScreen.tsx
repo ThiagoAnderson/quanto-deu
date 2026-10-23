@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useFocusEffect } from "@react-navigation/native";
 import { useRouter } from "expo-router";
@@ -8,6 +8,7 @@ import { colors } from "../theme/colors";
 import { formatDateBR } from "../lib/dates";
 import { formatCurrency } from "../components/purchase/types";
 import { getDataRepository, type ProductRecord, type PurchaseRecord, type StoreRecord } from "../data/repository";
+import { Alert } from "../lib/alert";
 
 type Props = { purchaseId: number };
 

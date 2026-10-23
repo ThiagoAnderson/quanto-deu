@@ -2,10 +2,10 @@ import { z } from "zod";
 import { COOKIE_NAME } from "../shared/const.js";
 import * as db from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
-import { systemRouter } from "./_core/systemRouter";
-import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { importNfceFromUrl } from "./nfceFetch";
+import { systemRouter } from "./_core/systemRouter";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 
 // Campo de texto opcional vindo do formulário: string vazia vira `undefined`
 // (não sobrescreve o valor salvo), string preenchida é mantida como está.

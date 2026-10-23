@@ -27,7 +27,7 @@ function stubFetch(responses: Array<Response | Error>) {
 }
 
 const ok = (body: string | Uint8Array, headers: Record<string, string> = {}) =>
-  new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8", ...headers } });
+  new Response(body as BodyInit, { status: 200, headers: { "content-type": "text/html; charset=utf-8", ...headers } });
 
 describe("fetchNfceHtml", () => {
   it("nem chama a rede para destinos não permitidos", async () => {

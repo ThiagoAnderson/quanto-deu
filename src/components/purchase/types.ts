@@ -7,7 +7,10 @@ export type PurchaseItemDraft = {
   productName: string;
   /** Preenchido ao escanear/digitar um código para um produto que ainda não existe (vira o barcode do produto criado ao salvar). */
   barcode?: string;
-  /** Unidade do produto (kg, unidade...). Usada ao criar o produto; vem da nota fiscal importada. */
+  /** Dados preenchidos automaticamente após a leitura (viram o cadastro do produto novo ao salvar). */
+  category?: string;
+  brand?: string;
+  packageSize?: string;
   unit?: string;
   /** Texto bruto digitado (aceita vírgula); convertido para número só na validação/salvamento. */
   quantity: string;

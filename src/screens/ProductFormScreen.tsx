@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,6 +12,17 @@ import { ProductImagePicker } from "../components/product/ProductImagePicker";
 import { resolveProductImageUri } from "../services/productImageStorage";
 import { StoreSelector } from "../components/purchase/StoreSelector";
 import { formatCurrency, parseLocaleNumber } from "../components/purchase/types";
+import { findProductByBarcode, parseProductPayload, type ProductAutofill } from "../lib/productLookup";
+import { lookupOpenFoodFacts } from "../lib/openFoodFacts";
+import { Alert } from "../lib/alert";
+
+/** Consulta o Open Food Facts. Devolve null se o produto não existe; lança se a rede falhou. */
+async function lookupProductByBarcode(code: string): Promise<ProductAutofill | null> {
+  const result = await lookupOpenFoodFacts(code);
+  if (result.found) return result.data;
+  if (result.reason === "network") throw new Error("network");
+  return null;
+}
 
 const CATEGORIES = ["Alimentos", "Limpeza", "Higiene", "Bebidas", "Outros"];
 
@@ -35,6 +46,9 @@ export function ProductFormScreen({ mode, productId, initialBarcode }: Props) {
   const [storeName, setStoreName] = useState("");
 
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState<"barcode" | "qr">("barcode");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupMessage, setLookupMessage] = useState("");
   const [barcodeConflict, setBarcodeConflict] = useState<ProductRecord | null>(null);
   const [nameError, setNameError] = useState<string | undefined>();
 
@@ -82,9 +96,61 @@ export function ProductFormScreen({ mode, productId, initialBarcode }: Props) {
   const priceValue = useMemo(() => parseLocaleNumber(price), [price]);
   const priceValid = !wantsPrice || (Number.isFinite(priceValue) && priceValue > 0 && storeName.trim().length > 0);
 
-  const handleScanned = (code: string) => {
+  const applyLookupData = (data: ProductAutofill, fallbackBarcode?: string) => {
+    if (data.name) setName(data.name);
+    if (data.brand) setBrand(data.brand);
+    if (data.category) {
+      const normalized = CATEGORIES.find((item) => item.toLocaleLowerCase("pt-BR") === data.category?.toLocaleLowerCase("pt-BR"));
+      if (normalized) setCategory(normalized);
+    }
+    if (data.barcode || fallbackBarcode) setBarcode(data.barcode || fallbackBarcode || "");
+    if (data.packageSize) setNotes((current) => current.trim() ? `${current.trim()}\nEmbalagem: ${data.packageSize}` : `Embalagem: ${data.packageSize}`);
+  };
+
+  const handleScanned = async (code: string, modeOverride?: "barcode" | "qr") => {
+    const activeScannerMode = modeOverride ?? scannerMode;
     setScannerOpen(false);
-    setBarcode(code);
+    setLookupMessage("");
+
+    if (activeScannerMode === "qr") {
+      const qrData = parseProductPayload(code);
+      if (qrData) {
+        applyLookupData(qrData);
+        setLookupMessage(qrData.name ? "Dados do produto preenchidos pelo QR Code." : "QR Code lido. Confira os campos e complete o que faltar.");
+      } else {
+        Alert.alert("QR Code não reconhecido", "Esse QR Code não contém um cadastro de produto em JSON. Para notas fiscais, use a leitura específica da nota.");
+      }
+      return;
+    }
+
+    const digits = normalizeBarcode(code);
+    setBarcode(digits);
+    const localProduct = findProductByBarcode(allProducts, digits);
+    if (localProduct) {
+      applyLookupData({ name: localProduct.name, brand: localProduct.brand ?? undefined, category: localProduct.category ?? undefined, barcode: digits });
+      setLookupMessage("Produto encontrado no seu cadastro.");
+      return;
+    }
+
+    setLookupLoading(true);
+    try {
+      const externalProduct = await lookupProductByBarcode(digits);
+      if (externalProduct) {
+        applyLookupData(externalProduct, digits);
+        setLookupMessage(externalProduct.name ? "Produto encontrado na base pública. Confira os dados antes de salvar." : "Código encontrado. Complete os dados que faltarem.");
+      } else {
+        setLookupMessage("Produto não encontrado. Preencha os dados manualmente para cadastrá-lo.");
+        Alert.alert("Produto não encontrado", "Não encontramos esse código no seu cadastro nem na base pública. Você pode preencher os dados manualmente.");
+      }
+    } catch {
+      setLookupMessage("Não foi possível consultar a base pública. Você pode preencher os dados manualmente.");
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
+  const submitBarcode = (code: string) => {
+    void handleScanned(code, "barcode");
   };
 
   const goToConflict = () => {
@@ -214,12 +280,18 @@ export function ProductFormScreen({ mode, productId, initialBarcode }: Props) {
           <View style={styles.fieldBlock}>
             <View style={styles.barcodeHeaderRow}>
               <Text style={styles.label}>Código de barras (opcional)</Text>
-              <Pressable onPress={() => setScannerOpen(true)} style={styles.scanButton} accessibilityRole="button" accessibilityLabel="Escanear código de barras com a câmera">
+              <Pressable onPress={() => { setScannerMode("barcode"); setScannerOpen(true); }} style={styles.scanButton} accessibilityRole="button" accessibilityLabel="Escanear código de barras com a câmera">
                 <MaterialCommunityIcons name="barcode-scan" size={15} color={colors.background} />
                 <Text style={styles.scanButtonText}>Escanear código</Text>
               </Pressable>
             </View>
-            <BarcodeInput initialValue={barcode} onSubmit={setBarcode} />
+            <BarcodeInput initialValue={barcode} onSubmit={submitBarcode} />
+            <Pressable onPress={() => { setScannerMode("qr"); setScannerOpen(true); }} style={styles.qrButton} accessibilityRole="button" accessibilityLabel="Ler QR Code com dados do produto">
+              <MaterialCommunityIcons name="qrcode-scan" size={16} color={colors.green} />
+              <Text style={styles.qrButtonText}>Ler QR Code de produto</Text>
+            </Pressable>
+            {lookupLoading ? <View style={styles.lookupRow}><ActivityIndicator size="small" color={colors.green} /><Text style={styles.lookupText}>Buscando produto pelo código...</Text></View> : null}
+            {!!lookupMessage && !lookupLoading ? <Text style={styles.lookupText}>{lookupMessage}</Text> : null}
             {barcodeConflict ? (
               <Pressable
                 onPress={goToConflict}
@@ -293,7 +365,7 @@ export function ProductFormScreen({ mode, productId, initialBarcode }: Props) {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <BarcodeScanner visible={scannerOpen} onClose={() => setScannerOpen(false)} onScanned={handleScanned} />
+      <BarcodeScanner visible={scannerOpen} mode={scannerMode} onClose={() => setScannerOpen(false)} onScanned={(code) => void handleScanned(code)} />
     </SafeAreaView>
   );
 }
@@ -330,6 +402,10 @@ const styles = StyleSheet.create({
   conflictBox: { flexDirection: "row", gap: 8, alignItems: "flex-start", backgroundColor: `${colors.amber}18`, borderColor: `${colors.amber}45`, borderWidth: 1, borderRadius: 11, padding: 10 },
   conflictText: { color: colors.amber, fontSize: 11, flex: 1, lineHeight: 16, fontWeight: "600" },
   barcodeOk: { color: colors.green, fontSize: 11, fontWeight: "700" },
+  qrButton: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 7, paddingVertical: 7 },
+  qrButtonText: { color: colors.green, fontSize: 12, fontWeight: "700" },
+  lookupRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  lookupText: { color: colors.muted, fontSize: 11, lineHeight: 16 },
   toggleRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 2 },
   toggleText: { color: colors.text, fontSize: 12.5, fontWeight: "600", flex: 1 },
   priceBlock: { gap: 12, backgroundColor: colors.surface, borderRadius: 15, padding: 13, borderWidth: 1, borderColor: colors.border },

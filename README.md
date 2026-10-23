@@ -142,3 +142,7 @@ Fluxo atual:
 
 A consulta automática a bancos externos de produtos por EAN ainda não está incluída nesta versão.
 
+
+## Edição integrada (v2.0.0)
+
+Esta versão combina a consulta automática de produtos por código de barras com a leitura/importação de NFC-e. Consulte [MELHORIAS-INTEGRADAS.md](./MELHORIAS-INTEGRADAS.md) para os recursos reunidos, comandos de validação e limitações conhecidas.
