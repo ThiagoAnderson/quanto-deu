@@ -10,9 +10,10 @@ import { StoreSelector } from "../components/purchase/StoreSelector";
 import { PurchaseItemRow } from "../components/purchase/PurchaseItemRow";
 import { PurchaseSummary } from "../components/purchase/PurchaseSummary";
 import { BarcodeScanner } from "../components/barcode/BarcodeScanner";
-import { Alert } from "react-native";
 import { formatCnpj, parseNfceQr, type NfceInfo } from "../lib/nfce";
-import { makeEmptyItem, parseLocaleNumber, itemSubtotal, type PurchaseItemDraft, type PurchaseItemErrors } from "../components/purchase/types";
+import { noteToPurchase, type ImportedPurchase } from "../lib/nfceImport";
+import { createVanillaTRPCClient } from "../../lib/trpc";
+import { formatCurrency, makeEmptyItem, parseLocaleNumber, itemSubtotal, type PurchaseItemDraft, type PurchaseItemErrors } from "../components/purchase/types";
 
 type FormErrors = {
   store?: string;
@@ -46,6 +47,12 @@ async function resolveStoreId(repository: DataRepository, name: string, knownSto
   return created.id;
 }
 
+/** Estado da importação dos itens da nota (mostrado num cartão na própria tela: `Alert` não funciona na web). */
+type ImportStatus =
+  | { kind: "loading" }
+  | { kind: "success"; title: string; message: string }
+  | { kind: "error"; title: string; message: string; openUrl?: string | null };
+
 /**
  * Tela real de registro de compra, aberta pelo botão "+" da barra inferior
  * (modo criação) ou a partir do detalhe de uma compra (modo edição, quando
@@ -75,35 +82,107 @@ export function NewPurchaseScreen({ purchaseId }: { purchaseId?: number } = {}) 
   const [qrScannerVisible, setQrScannerVisible] = useState(false);
 
   const [scannedNote, setScannedNote] = useState<NfceInfo | null>(null);
+  const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
+  const importingRef = useRef(false);
 
-  const handleQrScanned = useCallback((content: string) => {
-    setQrScannerVisible(false);
+  /** Preenche mercado, data e itens do formulário com a nota importada. */
+  const applyImportedPurchase = useCallback(
+    (purchase: ImportedPurchase) => {
+      if (purchase.storeName) setStore(purchase.storeName);
+      if (purchase.dateBR) {
+        setDate(purchase.dateBR);
+        const parsedDate = parseDateBR(purchase.dateBR);
+        if (parsedDate) setCalendarMonth(parsedDate);
+      }
 
-    const parsed = parseNfceQr(content);
-    if (!parsed.ok) {
-      Alert.alert("Não foi possível ler a nota", parsed.message, [{ text: "OK" }]);
-      return;
-    }
+      const drafts: PurchaseItemDraft[] = purchase.items.map((item, index) => {
+        // Reaproveita o produto já cadastrado com o mesmo nome (mantém o histórico de preços).
+        const match = products.find((candidate) => normalize(candidate.name) === normalize(item.productName));
+        return {
+          key: `import-${Date.now()}-${index}`,
+          productId: match?.id,
+          productName: match ? match.name : item.productName,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          unit: item.unit,
+        };
+      });
 
-    const { info } = parsed;
-    setScannedNote(info);
+      setItems((current) => {
+        const typed = current.filter((item) => item.productName.trim() || item.unitPrice.trim());
+        return typed.length > 0 ? [...typed, ...drafts] : drafts;
+      });
+      setErrors({ items: {} });
+    },
+    [products],
+  );
 
-    const month = String(info.month).padStart(2, "0");
-    const buttons = [
-      ...(info.url
-        ? [{ text: "Abrir nota no navegador", onPress: () => void Linking.openURL(info.url as string) }]
-        : []),
-      { text: "OK" },
-    ];
-    Alert.alert(
-      "Nota fiscal identificada",
-      `${info.modelLabel} nº ${info.number} · série ${info.series}\n` +
-        `${info.uf} · emitida em ${month}/${info.year}\n` +
-        `Emitente (CNPJ): ${formatCnpj(info.cnpj)}\n\n` +
-        "Os itens ainda precisam ser conferidos e lançados manualmente.",
-      buttons,
-    );
-  }, []);
+  const handleQrScanned = useCallback(
+    (content: string) => {
+      setQrScannerVisible(false);
+
+      const parsed = parseNfceQr(content);
+      if (!parsed.ok) {
+        setImportStatus({ kind: "error", title: "Não foi possível ler a nota", message: parsed.message });
+        return;
+      }
+
+      const { info } = parsed;
+      setScannedNote(info);
+
+      if (!info.url) {
+        setImportStatus({
+          kind: "error",
+          title: "Chave lida, mas faltou o link",
+          message:
+            "Para buscar os itens preciso do link que vem dentro do QR Code. Escaneie o QR Code do cupom (em vez de digitar a chave) ou lance os itens manualmente.",
+        });
+        return;
+      }
+      if (importingRef.current) return;
+
+      const openUrl = info.url;
+      importingRef.current = true;
+      setImportStatus({ kind: "loading" });
+
+      void (async () => {
+        try {
+          const result = await createVanillaTRPCClient().nfce.importFromUrl.mutate({ url: openUrl });
+          if (!result.ok) {
+            setImportStatus({ kind: "error", title: "Não consegui importar os itens", message: result.message, openUrl });
+            return;
+          }
+
+          const purchase = noteToPurchase(result.note);
+          applyImportedPurchase(purchase);
+
+          const check =
+            purchase.totalsMatch === true
+              ? "Total conferido com a nota."
+              : purchase.totalsMatch === false
+                ? "Atenção: a soma dos itens não bate com o total da nota. Confira antes de salvar."
+                : "";
+          setImportStatus({
+            kind: "success",
+            title: `Nota importada: ${purchase.count} ${purchase.count === 1 ? "item" : "itens"} · ${formatCurrency(purchase.itemsSum)}`,
+            message: [check, "Confira os dados e toque em Salvar."].filter(Boolean).join(" "),
+          });
+        } catch (caught) {
+          const code = (caught as { data?: { code?: string } })?.data?.code;
+          const message =
+            code === "UNAUTHORIZED"
+              ? "Entre na sua conta para importar os itens da nota automaticamente."
+              : code === "TOO_MANY_REQUESTS"
+                ? (caught as Error).message
+                : "Não foi possível falar com o servidor agora. Você pode lançar os itens manualmente.";
+          setImportStatus({ kind: "error", title: "Não consegui importar os itens", message, openUrl });
+        } finally {
+          importingRef.current = false;
+        }
+      })();
+    },
+    [applyImportedPurchase],
+  );
 
   useEffect(() => {
     let active = true;
@@ -204,7 +283,7 @@ export function NewPurchaseScreen({ purchaseId }: { purchaseId?: number } = {}) 
           match = await repository.createProduct({
             name: item.productName.trim(),
             category: "Outros",
-            unit: "unidade",
+            unit: item.unit ?? "unidade",
             barcode: item.barcode,
           });
           workingProducts = [...workingProducts, match];
@@ -285,7 +364,29 @@ export function NewPurchaseScreen({ purchaseId }: { purchaseId?: number } = {}) 
     </Text>
   </Pressable>
 )}
-          {scannedNote ? (
+          {importStatus ? (
+            <View style={[styles.importCard, importStatus.kind === "error" && styles.importCardError]}>
+              {importStatus.kind === "loading" ? (
+                <View style={styles.importRow}>
+                  <ActivityIndicator color={colors.green} />
+                  <Text style={styles.importText}>Buscando os itens da nota na SEFAZ...</Text>
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.importTitle}>{importStatus.title}</Text>
+                  <Text style={styles.importText}>{importStatus.message}</Text>
+                  {importStatus.kind === "error" && importStatus.openUrl ? (
+                    <Pressable
+                      onPress={() => void Linking.openURL(importStatus.openUrl as string)}
+                      style={styles.importLink}
+                    >
+                      <Text style={styles.importLinkText}>Abrir nota no navegador</Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </View>
+          ) : scannedNote ? (
             <Text style={styles.scannedNote}>
               {`${scannedNote.modelLabel} nº ${scannedNote.number} · ${scannedNote.uf} · ${String(scannedNote.month).padStart(2, "0")}/${scannedNote.year} · CNPJ ${formatCnpj(scannedNote.cnpj)}`}
             </Text>
@@ -465,6 +566,13 @@ const styles = StyleSheet.create({
   marginTop: 14,
 },
 scannedNote: { color: colors.muted, fontSize: 11, marginTop: 8, textAlign: "center" },
+  importCard: { marginTop: 10, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: `${colors.green}45`, backgroundColor: colors.greenDark, gap: 6 },
+  importCardError: { borderColor: colors.red },
+  importRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  importTitle: { color: colors.text, fontSize: 13, fontWeight: "800" },
+  importText: { color: colors.text, fontSize: 12, lineHeight: 17 },
+  importLink: { alignSelf: "flex-start", marginTop: 4, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: colors.green },
+  importLinkText: { color: colors.green, fontSize: 12, fontWeight: "800" },
 qrButtonText: {
   color: colors.bg,
   fontSize: 13,

@@ -1,0 +1,107 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { fetchNfceHtml, importNfceFromUrl } from "../server/nfceFetch";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const NOTE_HTML = `<html><body>
+  <div>RAZ&Atilde;O SOCIAL: Mercado Teste Ltda</div><div>CNPJ: 08.030.363/0005-05</div>
+  <table><tr><th>Item Descri&ccedil;&atilde;o</th><th>Qtde.</th><th>Unid.</th><th>Vl. unid.</th><th>Desconto</th><th>Vl. total</th></tr>
+  <tr><td>001</td><td>LEITE UHT 1L</td><td>2,0</td><td>UN</td><td>4,50</td><td>0,00</td><td>9,00</td></tr></table>
+  <table><tr><td>Valor Total dos Produtos (R$)</td><td>9,00</td></tr></table></body></html>`;
+
+type Call = { url: string; cookie?: string };
+
+function stubFetch(responses: Array<Response | Error>) {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+    calls.push({ url: String(url), cookie: init?.headers?.Cookie });
+    const next = responses.shift();
+    if (!next) throw new Error("fetch inesperado");
+    if (next instanceof Error) throw next;
+    return next;
+  }) as unknown as typeof fetch;
+  return calls;
+}
+
+const ok = (body: string | Uint8Array, headers: Record<string, string> = {}) =>
+  new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8", ...headers } });
+
+describe("fetchNfceHtml", () => {
+  it("nem chama a rede para destinos não permitidos", async () => {
+    const calls = stubFetch([]);
+    for (const bad of ["https://google.com", "http://169.254.169.254/", "http://localhost:3000", "https://x.sefaz.rn.gov.br.evil.com/"]) {
+      const result = await fetchNfceHtml(bad);
+      expect(result).toMatchObject({ ok: false, reason: "not_allowed" });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("segue redirecionamento permitido e repassa o cookie de sessão", async () => {
+    const redirect = new Response(null, {
+      status: 302,
+      headers: { location: "/portal/nota?id=1", "set-cookie": "ASP.NET_SessionId=abc123; path=/; HttpOnly" },
+    });
+    const calls = stubFetch([redirect, ok(NOTE_HTML)]);
+    const result = await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p?x=1");
+    expect(result).toMatchObject({ ok: true, finalUrl: "https://nfce.sefaz.rn.gov.br/portal/nota?id=1" });
+    expect(calls[0].cookie).toBeUndefined();
+    expect(calls[1].cookie).toBe("ASP.NET_SessionId=abc123");
+  });
+
+  it("bloqueia redirecionamento para fora das SEFAZ (anti-SSRF)", async () => {
+    const calls = stubFetch([new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } })]);
+    const result = await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p?x=1");
+    expect(result).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("limita a quantidade de redirecionamentos", async () => {
+    stubFetch(Array.from({ length: 8 }, () => new Response(null, { status: 302, headers: { location: "/loop" } })));
+    expect(await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "fetch_failed" });
+  });
+
+  it("decodifica ISO-8859-1 declarado no cabeçalho", async () => {
+    const latin1 = Uint8Array.from([..."Descrição ÃO"].map((ch) => ch.charCodeAt(0)));
+    stubFetch([ok(latin1, { "content-type": "text/html; charset=iso-8859-1" })]);
+    const result = await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p");
+    expect(result.ok && result.html).toBe("Descrição ÃO");
+  });
+
+  it("trata erro HTTP, rede e tempo esgotado sem estourar", async () => {
+    stubFetch([new Response("erro", { status: 500 })]);
+    expect(await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "fetch_failed", debug: { status: 500 } });
+
+    stubFetch([new Error("ECONNRESET")]);
+    expect(await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "fetch_failed" });
+
+    const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
+    stubFetch([abort]);
+    expect(await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "timeout" });
+  });
+
+  it("recusa resposta declarada como grande demais", async () => {
+    stubFetch([ok("x", { "content-length": String(5 * 1024 * 1024) })]);
+    expect(await fetchNfceHtml("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "too_large" });
+  });
+});
+
+describe("importNfceFromUrl", () => {
+  it("busca e extrai os itens de ponta a ponta", async () => {
+    stubFetch([ok(NOTE_HTML)]);
+    const result = await importNfceFromUrl("https://nfce.sefaz.rn.gov.br/p?x=1");
+    expect(result.ok).toBe(true);
+    if (result.ok && "note" in result) {
+      expect(result.note.items).toHaveLength(1);
+      expect(result.note.items[0]).toMatchObject({ description: "LEITE UHT 1L", quantity: 2, unitPrice: 4.5, total: 9 });
+      expect(result.note.totalsMatch).toBe(true);
+    }
+  });
+
+  it("página sem itens devolve no_items (e não dados inventados)", async () => {
+    stubFetch([ok("<html><body>Informe o captcha</body></html>")]);
+    expect(await importNfceFromUrl("https://nfce.sefaz.rn.gov.br/p")).toMatchObject({ ok: false, reason: "no_items" });
+  });
+});

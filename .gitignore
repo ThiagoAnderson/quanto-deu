@@ -69,3 +69,7 @@ Thumbs.db
 
 # Build do site (gerado)
 web-dist/
+
+# qualquer variação de .env (ex.: .env.bak) fica fora do Git
+.env.*
+!.env.example

@@ -4,6 +4,8 @@ import * as db from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { TRPCError } from "@trpc/server";
+import { importNfceFromUrl } from "./nfceFetch";
 
 // Campo de texto opcional vindo do formulário: string vazia vira `undefined`
 // (não sobrescreve o valor salvo), string preenchida é mantida como está.
@@ -187,6 +189,34 @@ const purchasesRouter = router({
     .mutation(({ ctx, input }) => db.deletePurchase(ctx.user.id, input.id)),
 });
 
+// Limite simples por usuário (memória do processo): evita uso abusivo da busca na SEFAZ.
+const NFCE_WINDOW_MS = 10 * 60 * 1000;
+const NFCE_MAX_PER_WINDOW = 20;
+const nfceCalls = new Map<number, number[]>();
+
+function checkNfceRateLimit(userId: number) {
+  const now = Date.now();
+  const recent = (nfceCalls.get(userId) ?? []).filter((at) => now - at < NFCE_WINDOW_MS);
+  if (recent.length >= NFCE_MAX_PER_WINDOW) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Muitas leituras de nota em pouco tempo. Aguarde alguns minutos.",
+    });
+  }
+  recent.push(now);
+  nfceCalls.set(userId, recent);
+}
+
+const nfceRouter = router({
+  /** Busca a página da NFC-e (link do QR Code) na SEFAZ e devolve os itens já estruturados. */
+  importFromUrl: protectedProcedure
+    .input(z.object({ url: z.string().min(10).max(2048) }))
+    .mutation(async ({ ctx, input }) => {
+      checkNfceRateLimit(ctx.user.id);
+      return importNfceFromUrl(input.url);
+    }),
+});
+
 export const appRouter = router({
   system: systemRouter,
 
@@ -210,6 +240,7 @@ export const appRouter = router({
   stores: storesRouter,
   products: productsRouter,
   purchases: purchasesRouter,
+  nfce: nfceRouter,
 });
 
 export type AppRouter = typeof appRouter;
